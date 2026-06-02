@@ -1,0 +1,18 @@
+{
+    "nrf-connect.applications": [
+        "${workspaceFolder}"
+    ],
+    "files.associations": {
+        "kernel.h": "c"
+    },
+
+    "C_Cpp.intelliSenseEngine": "disabled",
+
+    "clangd.arguments": [//"-log=verbose",
+                         "-pretty", 
+                         "--background-index", 
+                         //"--query-driver=/bin/arm-buildroot-linux-gnueabihf-g++", //for cross compile usage
+                        "--compile-commands-dir=${workspaceFolder}/build/application/"
+                    ],
+    
+}
