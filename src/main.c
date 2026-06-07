@@ -1,6 +1,7 @@
 #include "zephyr/bluetooth/assigned_numbers.h"
 #include "zephyr/logging/log_core.h"
 #include "zephyr/sys/printk.h"
+#include <stdint.h>
 #include <zephyr/bluetooth/bluetooth.h>
 #include <zephyr/bluetooth/gap.h>
 #include <zephyr/bluetooth/conn.h>
@@ -9,12 +10,15 @@
 #include <zephyr/bluetooth/uuid.h>
 #include <zephyr/bluetooth/addr.h>
 #include <zephyr/settings/settings.h>
+#include <bluetooth/services/lbs.h>
 LOG_MODULE_REGISTER(application, LOG_LEVEL_DBG);
 
 #define DEVICE_NAME         CONFIG_BT_DEVICE_NAME
 #define DEVICE_NAME_LEN     (sizeof(DEVICE_NAME) - 1)
 #define COMPANY_ID_CODE 0x0059
+
 #define USER_BUTTON DK_BTN1_MSK
+#define CONNECTION_STATUS_LED   DK_LED2
 
 static unsigned char url_data[] = {0x17,'/','/','a','c','a','d','e','m','y','.',
                                  'n','o','r','d','i','c','s','e','m','i','.',
@@ -27,6 +31,10 @@ typedef struct adv_mfg_data_type {
 };
 
 static struct adv_mfg_data_type adv_mfg_data = {COMPANY_ID_CODE, 0x00};
+
+
+
+struct bt_conn *my_conn = NULL;
 
 
 
@@ -58,12 +66,31 @@ static const struct bt_le_adv_param *adv_param =
 
 
 
+/* Old public button counter. Non-connectable */
+/*
 static void button_changed(uint32_t button_state, uint32_t has_changed)
 {
 	if (has_changed & button_state & USER_BUTTON) {
 		adv_mfg_data.number_press += 1;
 		bt_le_adv_update_data(ad, ARRAY_SIZE(ad), sd, ARRAY_SIZE(sd));
 	}
+}
+*/
+
+
+/* Connectable button counter callback */
+static void button_changed(uint32_t button_state, uint32_t has_changed) {
+    int err;
+    bool user_button_chagned = (has_changed & USER_BUTTON) ? true : false;
+    bool user_button_pressed = (button_state & USER_BUTTON) ? true : false;
+    if (user_button_chagned) {
+        LOG_INF("Button %s", (user_button_pressed ? "pressed" : "released"));
+
+        err = bt_lbs_send_button_state(user_button_pressed);
+        if (err) {
+            LOG_ERR("Couldn't send notification. (err: %d)", err);
+        }
+    }
 }
 
 static int init_button(void)
@@ -77,6 +104,7 @@ static int init_button(void)
 
 	return err;
 }
+
 
 
 
@@ -112,9 +140,67 @@ BT_CONN_CB_DEFINE(conn_callbacks) = {
 
 
 
+
+/* Connection events! What happens when connected, when disconnected and when REALLY disconnected (on_recycled) */
+void on_connected(struct bt_conn *conn, uint8_t err) {
+    struct bt_conn_info info;
+    err = bt_conn_get_info(conn, &info);
+    if (err) {
+        LOG_ERR("bt_conn_get_info returned %d", err);
+        return;
+    }
+
+    if (err) {
+        LOG_ERR("Connection error, %d", err);
+    }
+    LOG_INF("Connected");
+    my_conn = bt_conn_ref(conn);
+    int error_led;
+    error_led = dk_set_led(CONNECTION_STATUS_LED, 1);
+    if (error_led) {
+        LOG_ERR("Cannot power on LED - error %d", error_led);
+    }
+    double connection_interval = BT_GAP_US_TO_CONN_INTERVAL(info.le.interval_us) *1.25; // in ms
+    uint16_t supervision_timeout = info.le.timeout*10; // in ms
+    LOG_INF("Connection parameters: interval %.2f ms, latency %d intervals, timeout %d ms", connection_interval, info.le.latency, supervision_timeout);
+}
+
+void on_disconnected(struct bt_conn *conn, uint8_t reason) {
+    LOG_INF("Disconnected. Reason: %d", reason);
+    bt_conn_unref(conn);
+    dk_set_led(CONNECTION_STATUS_LED, 0);
+}
+
+void on_recycled(void) {
+    advertising_start();
+}
+
+void on_le_param_updated(struct bt_conn *conn, uint16_t interval, uint16_t latency, uint16_t timeout)
+{
+    double connection_interval = interval*1.25;         // in ms
+    uint16_t supervision_timeout = timeout*10;          // in ms
+    LOG_INF("Connection parameters updated: interval %.2f ms, latency %d intervals, timeout %d ms", connection_interval, latency, supervision_timeout);
+}
+
+static struct bt_conn_cb connection_callbacks = {
+    .connected              = on_connected,
+    .disconnected           = on_disconnected,
+    .recycled               = on_recycled,
+    .le_param_updated       = on_le_param_updated,
+};
+
+
+
+
 int main(void)
 {
     int err;
+
+    err = dk_leds_init();
+    if (err) {
+        LOG_ERR("Failed to initialise LEDs (err: %d)", err);
+        return -1;
+    }
 
     err = init_button();
     if (err) {
@@ -144,7 +230,14 @@ int main(void)
         settings_load();
     }
 
-    	/* STEP 5.3 - Start connectable advertising */
+    /* Register callback on connection */
+    err = bt_conn_cb_register(&connection_callbacks);
+    if (err) {
+        LOG_ERR("Connection callback failed to register (err %d)", err);
+        return -1;
+    }
+
+    /* STEP 5.3 - Start connectable advertising */
 	k_work_init(&adv_work, adv_work_handler);
 	advertising_start();
 
