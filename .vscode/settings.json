@@ -12,7 +12,7 @@
                          "-pretty", 
                          "--background-index", 
                          //"--query-driver=/bin/arm-buildroot-linux-gnueabihf-g++", //for cross compile usage
-                        "--compile-commands-dir=${workspaceFolder}/build/application"
+                        "--compile-commands-dir=${workspaceFolder}/build/peripheral_hids_keyboard"
                     ],
     
 }
